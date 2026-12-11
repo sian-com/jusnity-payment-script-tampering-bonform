@@ -8,7 +8,8 @@ PSP_PORT="${LAB_PSP_PORT:-24341}"
 BASE_URL="http://127.0.0.1:${PORT}"
 PSP_URL="http://127.0.0.1:${PSP_PORT}"
 ADMIN_AUTH="Authorization: Bearer lab_admin_demo_token"
-RUN_ID="$(date +%s)$$"
+# 目印。数字が13桁以上続くとカード番号らしい値として拒否されるので、区切り文字を挟む
+RUN_ID="$(date +%s)x$$"
 TEST_PAN="4111111111111111"
 
 TMP_DIR="$(mktemp -d)"

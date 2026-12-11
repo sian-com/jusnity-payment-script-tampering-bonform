@@ -178,7 +178,10 @@ def get_upload(name: str):
 
 def contains_card_data(value) -> bool:
     if isinstance(value, dict):
-        return any(CARD_KEY_RE.search(str(k)) or contains_card_data(v) for k, v in value.items())
+        # payment_token の値は決済代行が発行した乱数の文字列なので、番号らしい値の判定から外す（キー名の判定は続ける）
+        return any(
+            CARD_KEY_RE.search(str(k)) or (k != "payment_token" and contains_card_data(v)) for k, v in value.items()
+        )
     if isinstance(value, list):
         return any(contains_card_data(v) for v in value)
     if isinstance(value, str):
