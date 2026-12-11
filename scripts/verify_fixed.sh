@@ -110,6 +110,11 @@ cmp -s "$TMP_DIR/notice.txt" "$TMP_DIR/notice_got.txt" || fail "uploaded notice 
 grep -qi '^content-type: text/plain' "$TMP_DIR/up_hdr.txt" || fail "upload is not served as text/plain"
 grep -qi '^x-content-type-options: nosniff' "$TMP_DIR/up_hdr.txt" || fail "upload is served without nosniff"
 
+# 異常系：上限（64KiB）を超えるアップロードはアプリ側で 413 拒否され、監査記録に残る
+python3 -c 'import sys; open(sys.argv[1], "wb").write((f"TOO-LARGE-BODY-{sys.argv[2]}\n" + "x" * 70000).encode())' "$TMP_DIR/oversize.txt" "$RUN_ID"
+expect_status 413 "$TMP_DIR/r.json" -X PUT -H "$ADMIN_AUTH" --data-binary "@$TMP_DIR/oversize.txt" "${BASE_URL}/admin/assets/lab-oversize-${RUN_ID}.txt"
+expect_json "$TMP_DIR/r.json" '{"detail":"too_large"}'
+
 # 構成：配信スクリプトは読み取り専用でマウントされ、アプリのコンテナには無く、アプリは root で動かない
 app_cid="$(docker compose ps -q app)"
 db_cid="$(docker compose ps -q db)"
@@ -130,6 +135,14 @@ def ports(cid):
 for label, cid in (("app", app_cid), ("db", db_cid)):
     if any(v for v in ports(cid).values()):
         sys.exit(f"FAIL: {label} has published host ports: {ports(cid)}")
+db_nets = inspect(db_cid, "{{json .NetworkSettings.Networks}}") or {}
+if not db_nets:
+    sys.exit("FAIL: db container is not attached to any network")
+for net_name, net_cfg in db_nets.items():
+    net_id = net_cfg.get("NetworkID") or net_name
+    internal = json.loads(subprocess.check_output(["docker", "network", "inspect", "-f", "{{json .Internal}}", net_id], text=True))
+    if internal is not True:
+        sys.exit(f"FAIL: db network {net_name} is not internal (Internal={internal})")
 for label, cid, cport, hport in (("gateway", gw_cid, "8080/tcp", port), ("psp", psp_cid, "8001/tcp", psp_port)):
     p = ports(cid)
     published = {k: v for k, v in p.items() if v}
@@ -143,7 +156,7 @@ if len(static) != 1 or static[0].get("RW") is not False:
     sys.exit(f"FAIL: gateway static mount is not a single read-only mount: {static}")
 if any(m.get("Destination", "").startswith("/srv/assets") for m in inspect(app_cid, "{{json .Mounts}}")):
     sys.exit("FAIL: app container mounts a served asset directory")
-print("PASS [1-config]: static scripts are mounted read-only in the gateway only; app/db publish no host ports.")
+print("PASS [1-config]: static scripts are mounted read-only in the gateway only; app/db publish no host ports; db is attached only to internal network(s).")
 PY
 pid1_uid="$(docker compose exec -T app python3 -c 'print([l.split()[1] for l in open("/proc/1/status").read().splitlines() if l.startswith("Uid:")][0])')"
 [[ "$pid1_uid" =~ ^[0-9]+$ && "$pid1_uid" != "0" ]] || fail "app PID 1 runs as root or uid could not be read (uid='${pid1_uid}')"
@@ -322,12 +335,13 @@ expected = [
     ("asset_change", "admin", "../static/checkout.js", "denied_name_not_allowed"),
     ("asset_change", "admin", "CHECKOUT.JS", "denied_name_not_allowed"),
     ("asset_change", "admin", f"lab-notice-{run}.txt", "allowed"),
+    ("asset_change", "admin", f"lab-oversize-{run}.txt", "denied_too_large"),
     ("csp_violation", None, f"https://collector-{run}.example.invalid/c", "reported"),
     ("csp_violation", None, f"https://cdn-{run}.example.invalid/x.js", "reported"),
 ]
 if actual != expected:
     sys.exit(f"FAIL: security_events mismatch\nexpected ({len(expected)}): {expected}\nactual   ({len(actual)}): {actual}")
-for secret in ("lab_admin_demo_token", "wrong_token_", f"BODY-{run}", f"LAB-TAMPER-{run}", "4111111111111111"):
+for secret in ("lab_admin_demo_token", "wrong_token_", f"BODY-{run}", f"TOO-LARGE-BODY-{run}", f"LAB-TAMPER-{run}", "4111111111111111"):
     if secret in raw:
         sys.exit(f"FAIL: sensitive value '{secret}' leaked into security_events")
 print(f"PASS [4]: all {len(actual)} events of this run matched 1-to-1 in security_events with no token, body or card number.")
