@@ -1,0 +1,48 @@
+name: jusnity-lab-d185-main
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lab_shop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  # 演習用の模擬決済代行（架空）。カード入力画面（リンク型）と使い捨てトークンのAPIを持つが、main のショップは使っていない
+  psp:
+    build: ./psp
+    environment:
+      PSP_MERCHANT_KEY: lab_merchant_demo_key
+      SHOP_RETURN_URL: http://127.0.0.1:${LAB_PORT:-24340}/checkout/complete
+    ports:
+      - "127.0.0.1:${LAB_PSP_PORT:-24341}:8001"
+
+  app:
+    build: ./app
+    environment:
+      DATABASE_URL: postgresql://shop_app:shop_app_demo_pass@db:5432/lab_shop
+      LAB_ADMIN_TOKEN: lab_admin_demo_token
+      PSP_INTERNAL_URL: http://psp:8001
+      PSP_PUBLIC_URL: http://127.0.0.1:${LAB_PSP_PORT:-24341}
+      PSP_MERCHANT_KEY: lab_merchant_demo_key
+    depends_on:
+      db:
+        condition: service_healthy
+      psp:
+        condition: service_started
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    ports:
+      - "127.0.0.1:${LAB_PORT:-24340}:8080"
