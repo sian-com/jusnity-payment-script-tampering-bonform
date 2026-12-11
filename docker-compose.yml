@@ -1,4 +1,4 @@
-name: jusnity-lab-d185-main
+name: jusnity-lab-d185-solution
 
 services:
   db:
@@ -9,18 +9,22 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_shop"]
       interval: 2s
       timeout: 3s
       retries: 20
 
-  # 演習用の模擬決済代行（架空）。カード入力画面（リンク型）と使い捨てトークンのAPIを持つが、main のショップは使っていない
+  # 演習用の模擬決済代行（架空）。main と同じもの（外部の決済代行サービスの役）
   psp:
     build: ./psp
     environment:
       PSP_MERCHANT_KEY: lab_merchant_demo_key
       SHOP_RETURN_URL: http://127.0.0.1:${LAB_PORT:-24340}/checkout/complete
+    networks:
+      - edge
     ports:
       - "127.0.0.1:${LAB_PSP_PORT:-24341}:8001"
 
@@ -32,6 +36,12 @@ services:
       PSP_INTERNAL_URL: http://psp:8001
       PSP_PUBLIC_URL: http://127.0.0.1:${LAB_PSP_PORT:-24341}
       PSP_MERCHANT_KEY: lab_merchant_demo_key
+    volumes:
+      # 層2：デプロイ時に固定した SRI ハッシュ（読み取り専用）
+      - ./deploy/asset-manifest.json:/app/deploy/asset-manifest.json:ro
+    networks:
+      - edge
+      - backend
     depends_on:
       db:
         condition: service_healthy
@@ -42,7 +52,16 @@ services:
     image: nginx:1.27-alpine
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # 層1：決済ページ用スクリプトはリポジトリの static/ を読み取り専用で配信する（アプリのコンテナからは書けない）
+      - ./static:/usr/share/nginx/html/static:ro
+    networks:
+      - edge
     depends_on:
       - app
     ports:
       - "127.0.0.1:${LAB_PORT:-24340}:8080"
+
+networks:
+  edge:
+  backend:
+    internal: true
